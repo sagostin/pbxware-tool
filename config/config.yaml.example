@@ -1,0 +1,14 @@
+# Example configuration file for pbx-deploy
+# Copy this to ~/.pbx-deploy.yaml
+
+# PBXware server hostname (without http://)
+host: your-pbxware-server.com
+
+# API key from PBXware Admin Settings -> API
+api_key: your-api-key-here
+
+# Template tenant ID for cloning (default: 700)
+template_tenant_id: 700
+
+# Starting tenant code for new tenants (default: 701)
+starting_tenant_code: 701
