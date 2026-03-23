@@ -126,11 +126,10 @@ func (w *NewTenantWorkflow) Execute(config NewTenantConfig) (int, error) {
 	// Copy all relevant settings from template
 	copyKeys := []string{
 		"audiolang", "recordglobal", "recordformat", "mp3_auto_conv",
-		"enabletcalls", "usedynfeatures", "callgroups",
+		"usedynfeatures", "callgroups",
 		"absolutetimeout", "cdrvoicemail", "faxformat", "faxfiletype",
 		"recordbeep", "recordlimit", "didsaveupdatecid",
 		"es_ambulance", "es_fire", "es_police",
-		"glocom_dns_srv_lookup", "glocomproxy",
 	}
 
 	for _, key := range copyKeys {
