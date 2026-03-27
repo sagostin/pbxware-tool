@@ -11,7 +11,7 @@ import (
 
 // TenantListView shows all tenants
 type TenantListView struct {
-	client  *client.Client
+	cfg     TUIConfig
 	tenants map[string]client.Tenant
 	list    []tenantListItem
 	cursor  int
@@ -26,9 +26,9 @@ type tenantListItem struct {
 	Pkg  string
 }
 
-func NewTenantListView(c *client.Client) TenantListView {
+func NewTenantListView(cfg TUIConfig) TenantListView {
 	return TenantListView{
-		client:  c,
+		cfg:     cfg,
 		loading: true,
 	}
 }
@@ -38,7 +38,7 @@ func (v TenantListView) Init() tea.Cmd {
 }
 
 func (v TenantListView) loadTenants() tea.Msg {
-	tenants, err := v.client.ListTenants()
+	tenants, err := v.cfg.Client.ListTenants()
 	if err != nil {
 		return errMsg(err)
 	}
@@ -70,7 +70,7 @@ func (v TenantListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc", "q":
-			return NewMainMenu(v.client), nil
+			return NewMainMenu(v.cfg), nil
 		case "up", "k":
 			if v.cursor > 0 {
 				v.cursor--

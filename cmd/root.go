@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"log"
 	"os"
+	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
@@ -45,7 +47,7 @@ func Execute() {
 func init() {
 	cobra.OnInitialize(initConfig)
 
-	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.pbx-deploy.yaml)")
+	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is config.yaml next to the binary)")
 	rootCmd.PersistentFlags().StringVar(&host, "host", "", "PBXware host")
 	rootCmd.PersistentFlags().StringVar(&apiKey, "api-key", "", "PBXware API key")
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "verbose output")
@@ -58,12 +60,19 @@ func initConfig() {
 	if cfgFile != "" {
 		viper.SetConfigFile(cfgFile)
 	} else {
-		home, err := os.UserHomeDir()
-		cobra.CheckErr(err)
+		// Primary: look next to the binary
+		exePath, err := os.Executable()
+		if err == nil {
+			viper.AddConfigPath(filepath.Dir(exePath))
+		}
 
-		viper.AddConfigPath(home)
+		// Fallback: look in $HOME
+		if home, err := os.UserHomeDir(); err == nil {
+			viper.AddConfigPath(home)
+		}
+
 		viper.SetConfigType("yaml")
-		viper.SetConfigName(".pbx-deploy")
+		viper.SetConfigName("config")
 	}
 
 	// Environment variables
@@ -72,7 +81,7 @@ func initConfig() {
 
 	// Read config file if present
 	if err := viper.ReadInConfig(); err == nil && verbose {
-		fmt.Fprintln(os.Stderr, "Using config file:", viper.ConfigFileUsed())
+		log.Println("Using config file:", viper.ConfigFileUsed())
 	}
 }
 
@@ -86,14 +95,33 @@ func runTUI() {
 		fmt.Println("\nSet via environment variables:")
 		fmt.Println("  export PBX_HOST=your-pbxware-server.com")
 		fmt.Println("  export PBX_API_KEY=your-api-key")
-		fmt.Println("\nOr via config file (~/.pbx-deploy.yaml):")
+		fmt.Println("\nOr via config file (config.yaml next to binary):")
 		fmt.Println("  host: your-pbxware-server.com")
 		fmt.Println("  api_key: your-api-key")
 		os.Exit(1)
 	}
 
 	c := client.NewClientWithVerbose(h, k, verbose)
-	m := tui.NewMainMenu(c)
+
+	// Redirect all log output to a file next to the binary to avoid corrupting the TUI
+	exePath, err := os.Executable()
+	if err != nil {
+		exePath = "."
+	}
+	logPath := filepath.Join(filepath.Dir(exePath), "pbx-deploy.log")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err == nil {
+		defer logFile.Close()
+		log.SetOutput(logFile)
+		c.LogWriter = logFile
+	}
+
+	m := tui.NewMainMenu(tui.TUIConfig{
+		Client:             c,
+		TenantDefaults:     GetTenantDefaults(),
+		DefaultTemplateExt: GetDefaultTemplateExt(),
+		DefaultUA:          GetDefaultUA(),
+	})
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
@@ -115,4 +143,30 @@ func GetAPIKey() string {
 // IsVerbose returns whether verbose mode is enabled
 func IsVerbose() bool {
 	return verbose
+}
+
+// GetTenantDefaults returns non-copyable tenant settings from config
+func GetTenantDefaults() map[string]string {
+	defaults := make(map[string]string)
+	sub := viper.GetStringMapString("tenant_defaults")
+	for k, v := range sub {
+		if v != "" {
+			defaults[k] = v
+		}
+	}
+	return defaults
+}
+
+// GetDefaultTemplateExt returns the template extension to auto-clone into new tenants
+func GetDefaultTemplateExt() string {
+	ext := viper.GetString("default_template_extension")
+	if ext == "" {
+		ext = "100" // Default
+	}
+	return ext
+}
+
+// GetDefaultUA returns the default UAD device ID for new extensions
+func GetDefaultUA() string {
+	return viper.GetString("default_ua")
 }

@@ -20,16 +20,25 @@ var (
 	errorStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
 )
 
+// TUIConfig carries shared config through all TUI models so context
+// is never lost when navigating back to the main menu.
+type TUIConfig struct {
+	Client             *client.Client
+	TenantDefaults     map[string]string
+	DefaultTemplateExt string
+	DefaultUA          string
+}
+
 // MainMenu is the main TUI menu
 type MainMenu struct {
 	choices  []string
 	cursor   int
-	client   *client.Client
+	cfg      TUIConfig
 	quitting bool
 }
 
 // NewMainMenu creates a new main menu
-func NewMainMenu(c *client.Client) MainMenu {
+func NewMainMenu(cfg TUIConfig) MainMenu {
 	return MainMenu{
 		choices: []string{
 			"Create New Tenant",
@@ -38,9 +47,13 @@ func NewMainMenu(c *client.Client) MainMenu {
 			"Copy Extension Settings",
 			"Import DIDs",
 			"List Tenants",
+			"Trunk Management",
+			"License Refresh",
+			"Bulk Enable SSO",
+			"System Dashboard",
 			"Exit",
 		},
-		client: c,
+		cfg: cfg,
 	}
 }
 
@@ -66,19 +79,34 @@ func (m MainMenu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter", " ":
 			switch m.cursor {
 			case 0: // Create New Tenant
-				wizard := NewTenantWizard(m.client)
+				wizard := NewTenantWizard(m.cfg)
 				return wizard, wizard.Init()
 			case 1: // Extension Management
-				return NewExtensionMenu(m.client), nil
+				return NewExtensionMenu(m.cfg), nil
 			case 2: // Duplicate Object
-				return NewDuplicateMenu(m.client), nil
+				return NewDuplicateMenu(m.cfg), nil
 			case 3: // Copy Extension Settings
-				wizard := NewCopySettingsWizard(m.client)
+				wizard := NewCopySettingsWizard(m.cfg)
+				return wizard, wizard.Init()
+			case 4: // Import DIDs
+				wizard := NewDIDImportWizard(m.cfg)
 				return wizard, wizard.Init()
 			case 5: // List Tenants
-				view := NewTenantListView(m.client)
+				view := NewTenantListView(m.cfg)
 				return view, view.Init()
-			case 6: // Exit
+			case 6: // Trunk Management
+				wizard := NewTrunkListView(m.cfg)
+				return wizard, wizard.Init()
+			case 7: // License Refresh
+				wizard := NewLicenseRefreshView(m.cfg)
+				return wizard, wizard.Init()
+			case 8: // Bulk Enable SSO
+				wizard := NewBulkSSOWizard(m.cfg)
+				return wizard, wizard.Init()
+			case 9: // System Dashboard
+				wizard := NewDashboardView(m.cfg)
+				return wizard, wizard.Init()
+			case 10: // Exit
 				m.quitting = true
 				return m, tea.Quit
 			}
@@ -110,7 +138,7 @@ func (m MainMenu) View() string {
 
 // TenantWizard handles the new tenant creation flow
 type TenantWizard struct {
-	client      *client.Client
+	cfg         TUIConfig
 	inputs      []textinput.Model
 	focusIndex  int
 	err         error
@@ -120,11 +148,12 @@ type TenantWizard struct {
 	packages    map[string]string
 	packageList []string
 	pkgCursor   int
-	step        int // 0=inputs, 1=package selection, 2=creating, 3=done
+	step        int // 0=inputs, 1=package selection, 2=creating, 3=done, 4=post-actions
+	statusMsg   string
 }
 
 // NewTenantWizard creates a new tenant creation wizard
-func NewTenantWizard(c *client.Client) TenantWizard {
+func NewTenantWizard(cfg TUIConfig) TenantWizard {
 	inputs := make([]textinput.Model, 2)
 
 	inputs[0] = textinput.New()
@@ -135,7 +164,7 @@ func NewTenantWizard(c *client.Client) TenantWizard {
 	inputs[1].Placeholder = "Number of Users"
 
 	return TenantWizard{
-		client: c,
+		cfg:    cfg,
 		inputs: inputs,
 		step:   0,
 	}
@@ -150,7 +179,7 @@ func (w TenantWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
-			return NewMainMenu(w.client), nil
+			return NewMainMenu(w.cfg), nil
 		case "tab", "down":
 			if w.step == 0 {
 				w.focusIndex++
@@ -196,7 +225,7 @@ func (w TenantWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 
 				// Fetch packages
-				packages, err := w.client.ListPackages()
+				packages, err := w.cfg.Client.ListPackages()
 				if err != nil {
 					w.err = err
 					return w, nil
@@ -214,7 +243,7 @@ func (w TenantWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				w.step = 2
 				return w, w.createTenant
 			} else if w.step == 3 {
-				return NewMainMenu(w.client), nil
+				return NewMainMenu(w.cfg), nil
 			}
 		}
 	case tenantCreatedMsg:
@@ -245,9 +274,12 @@ func (w TenantWizard) createTenant() tea.Msg {
 	fmt.Sscanf(w.inputs[1].Value(), "%d", &userCount)
 
 	workflow := &workflows.NewTenantWorkflow{
-		Client:             w.client,
+		Client:             w.cfg.Client,
 		TemplateTenantCode: "700",
 		StartingCode:       701,
+		TenantDefaults:     w.cfg.TenantDefaults,
+		DefaultTemplateExt: w.cfg.DefaultTemplateExt,
+		DefaultUA:          w.cfg.DefaultUA,
 	}
 
 	// Determine package ID
@@ -302,8 +334,22 @@ func (w TenantWizard) View() string {
 		s += "\n" + helpStyle.Render("↑/↓: select • enter: create tenant • esc: back")
 	case 2:
 		s += "Creating tenant...\n"
+		if w.statusMsg != "" {
+			s += helpStyle.Render(w.statusMsg) + "\n"
+		}
 	case 3:
 		s += successStyle.Render(fmt.Sprintf("✓ Tenant created successfully! ID: %d", w.tenantID)) + "\n\n"
+		s += "The following was copied from the template tenant:\n"
+		s += "  • Tenant settings, codecs, UADs\n"
+		s += "  • IVRs, Ring Groups, Extensions\n"
+		s += "  • Trunk assignments, CLI routing\n\n"
+		s += titleStyle.Render("Recommended Next Steps:") + "\n"
+		s += "  1. Add licenses (Settings > About > License > Refresh)\n"
+		s += "  2. Import users via CSV (Extension Management > Import CSV)\n"
+		s += "  3. Enable SSO on all extensions\n"
+		s += "  4. Upload greetings and program IVR\n"
+		s += "  5. Set outbound Caller ID (Master Tenant > Sub-tenant settings)\n"
+		s += "  6. Import DIDs\n\n"
 		s += helpStyle.Render("enter: back to menu")
 	}
 
@@ -312,14 +358,14 @@ func (w TenantWizard) View() string {
 
 // DuplicateMenu handles object duplication
 type DuplicateMenu struct {
-	client  *client.Client
+	cfg     TUIConfig
 	choices []string
 	cursor  int
 }
 
-func NewDuplicateMenu(c *client.Client) DuplicateMenu {
+func NewDuplicateMenu(cfg TUIConfig) DuplicateMenu {
 	return DuplicateMenu{
-		client: c,
+		cfg: cfg,
 		choices: []string{
 			"Duplicate IVR",
 			"Duplicate Enhanced Ring Group",
@@ -336,7 +382,7 @@ func (m DuplicateMenu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
-			return NewMainMenu(m.client), nil
+			return NewMainMenu(m.cfg), nil
 		case "up", "k":
 			if m.cursor > 0 {
 				m.cursor--
@@ -348,16 +394,16 @@ func (m DuplicateMenu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			switch m.cursor {
 			case 0: // Duplicate IVR
-				wizard := NewDuplicateWizard(m.client, "ivr")
+				wizard := NewDuplicateWizard(m.cfg, "ivr")
 				return wizard, wizard.Init()
 			case 1: // Duplicate ERG
-				wizard := NewDuplicateWizard(m.client, "erg")
+				wizard := NewDuplicateWizard(m.cfg, "erg")
 				return wizard, wizard.Init()
 			case 2: // Duplicate Voicemail
-				wizard := NewDuplicateWizard(m.client, "voicemail")
+				wizard := NewDuplicateWizard(m.cfg, "voicemail")
 				return wizard, wizard.Init()
 			case 3: // Back
-				return NewMainMenu(m.client), nil
+				return NewMainMenu(m.cfg), nil
 			}
 		}
 	}
@@ -381,11 +427,11 @@ func (m DuplicateMenu) View() string {
 
 // CopySettingsMenu placeholder
 type CopySettingsMenu struct {
-	client *client.Client
+	cfg TUIConfig
 }
 
-func NewCopySettingsMenu(c *client.Client) CopySettingsMenu {
-	return CopySettingsMenu{client: c}
+func NewCopySettingsMenu(cfg TUIConfig) CopySettingsMenu {
+	return CopySettingsMenu{cfg: cfg}
 }
 
 func (m CopySettingsMenu) Init() tea.Cmd { return nil }
@@ -395,7 +441,7 @@ func (m CopySettingsMenu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc", "enter":
-			return NewMainMenu(m.client), nil
+			return NewMainMenu(m.cfg), nil
 		}
 	}
 	return m, nil

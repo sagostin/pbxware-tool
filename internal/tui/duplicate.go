@@ -12,7 +12,7 @@ import (
 
 // DuplicateWizard handles object duplication within a tenant
 type DuplicateWizard struct {
-	client     *client.Client
+	cfg        TUIConfig
 	objectType string // "ivr", "erg", "voicemail"
 	step       int    // 0=select tenant, 1=select object, 2=enter details, 3=duplicating, 4=done
 
@@ -45,7 +45,7 @@ type objectInfo struct {
 }
 
 // NewDuplicateWizard creates a wizard for duplicating objects
-func NewDuplicateWizard(c *client.Client, objType string) DuplicateWizard {
+func NewDuplicateWizard(cfg TUIConfig, objType string) DuplicateWizard {
 	inputs := make([]textinput.Model, 2)
 
 	inputs[0] = textinput.New()
@@ -56,7 +56,7 @@ func NewDuplicateWizard(c *client.Client, objType string) DuplicateWizard {
 	inputs[1].Placeholder = "New Name"
 
 	return DuplicateWizard{
-		client:     c,
+		cfg:        cfg,
 		objectType: objType,
 		step:       0,
 		inputs:     inputs,
@@ -78,12 +78,10 @@ type objectsLoadedMsg struct {
 type duplicatedMsg int
 
 func (w DuplicateWizard) loadTenants() tea.Msg {
-	tenants, err := w.client.ListTenants()
+	tenants, err := w.cfg.Client.ListTenants()
 	if err != nil {
 		return errMsg(err)
 	}
-	// Debug: should show tenant count
-	w.client.Verbose = true // Force verbose during load
 	return tenantsLoadedMsg{tenants: tenants}
 }
 
@@ -92,7 +90,7 @@ func (w DuplicateWizard) loadObjects() tea.Msg {
 
 	switch w.objectType {
 	case "ivr":
-		ivrs, err := w.client.ListIVRs(w.selectedTenantID)
+		ivrs, err := w.cfg.Client.ListIVRs(w.selectedTenantID)
 		if err != nil {
 			return errMsg(err)
 		}
@@ -101,7 +99,7 @@ func (w DuplicateWizard) loadObjects() tea.Msg {
 			objects = append(objects, objectInfo{ID: id, Name: ivr.Name, Ext: ivr.Ext})
 		}
 	case "erg":
-		ergs, err := w.client.ListERGs(w.selectedTenantID)
+		ergs, err := w.cfg.Client.ListERGs(w.selectedTenantID)
 		if err != nil {
 			return errMsg(err)
 		}
@@ -110,7 +108,7 @@ func (w DuplicateWizard) loadObjects() tea.Msg {
 			objects = append(objects, objectInfo{ID: id, Name: erg.Name, Ext: erg.Ext})
 		}
 	case "ring_group":
-		rgs, err := w.client.ListRingGroups(w.selectedTenantID)
+		rgs, err := w.cfg.Client.ListRingGroups(w.selectedTenantID)
 		if err != nil {
 			return errMsg(err)
 		}
@@ -132,9 +130,9 @@ func (w DuplicateWizard) duplicateObject() tea.Msg {
 
 	switch w.objectType {
 	case "ivr":
-		newID, err = w.client.DuplicateIVR(w.selectedTenantID, w.selectedObjID, newExt, newName)
+		newID, err = w.cfg.Client.DuplicateIVR(w.selectedTenantID, w.selectedObjID, newExt, newName)
 	case "erg":
-		newID, err = w.client.CreateERG(w.selectedTenantID, newName, newExt, map[string]string{})
+		newID, err = w.cfg.Client.CreateERG(w.selectedTenantID, newName, newExt, map[string]string{})
 	}
 
 	if err != nil {
@@ -180,7 +178,7 @@ func (w DuplicateWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			if w.step == 0 {
-				return NewDuplicateMenu(w.client), nil
+				return NewDuplicateMenu(w.cfg), nil
 			}
 			w.step--
 			w.err = nil
@@ -256,7 +254,7 @@ func (w DuplicateWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				w.step = 3
 				return w, w.duplicateObject
 			case 4:
-				return NewDuplicateMenu(w.client), nil
+				return NewDuplicateMenu(w.cfg), nil
 			}
 		}
 	}

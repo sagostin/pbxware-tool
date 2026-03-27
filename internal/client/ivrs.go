@@ -112,6 +112,52 @@ func (c *Client) DuplicateIVR(tenantID, sourceIVRID int, newExt, newName string)
 	return c.CreateIVR(tenantID, newName, newExt, params)
 }
 
+// CloneIVRCrossTenant copies a single IVR from one tenant to another
+func (c *Client) CloneIVRCrossTenant(fromTenantID, toTenantID, sourceIVRID int) (int, error) {
+	config, err := c.GetIVRConfig(fromTenantID, sourceIVRID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to get source IVR config: %w", err)
+	}
+
+	// Extract name and ext from config
+	name := fmt.Sprintf("%v", config["name"])
+	ext := fmt.Sprintf("%v", config["ext"])
+
+	// Build params, copying everything except id
+	params := make(map[string]string)
+	for k, v := range config {
+		if k != "id" {
+			params[k] = fmt.Sprintf("%v", v)
+		}
+	}
+
+	c.debugLog("Cloning IVR '%s' (ext %s) from tenant %d to %d", name, ext, fromTenantID, toTenantID)
+	return c.CreateIVR(toTenantID, name, ext, params)
+}
+
+// CopyAllIVRs copies all IVRs from one tenant to another
+func (c *Client) CopyAllIVRs(fromTenantID, toTenantID int) (int, error) {
+	ivrs, err := c.ListIVRs(fromTenantID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to list source IVRs: %w", err)
+	}
+
+	copied := 0
+	for idStr, ivr := range ivrs {
+		id, _ := strconv.Atoi(idStr)
+		newID, err := c.CloneIVRCrossTenant(fromTenantID, toTenantID, id)
+		if err != nil {
+			c.debugLog("Warning: failed to clone IVR '%s' (ext %s): %v", ivr.Name, ivr.Ext, err)
+			continue
+		}
+		c.debugLog("Cloned IVR '%s' ext %s -> new ID %d", ivr.Name, ivr.Ext, newID)
+		copied++
+	}
+
+	c.debugLog("Copied %d/%d IVRs from tenant %d to %d", copied, len(ivrs), fromTenantID, toTenantID)
+	return copied, nil
+}
+
 // ListRingGroups returns all Ring Groups for a tenant
 func (c *Client) ListRingGroups(tenantID int) (map[string]RingGroup, error) {
 	body, err := c.Request("pbxware.ring_group.list", map[string]string{

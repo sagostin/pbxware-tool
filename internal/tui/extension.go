@@ -12,14 +12,14 @@ import (
 
 // ExtensionMenu shows extension management options
 type ExtensionMenu struct {
-	client  *client.Client
+	cfg     TUIConfig
 	choices []string
 	cursor  int
 }
 
-func NewExtensionMenu(c *client.Client) ExtensionMenu {
+func NewExtensionMenu(cfg TUIConfig) ExtensionMenu {
 	return ExtensionMenu{
-		client: c,
+		cfg: cfg,
 		choices: []string{
 			"Create Single Extension",
 			"Create Extension Range",
@@ -37,7 +37,7 @@ func (m ExtensionMenu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
-			return NewMainMenu(m.client), nil
+			return NewMainMenu(m.cfg), nil
 		case "up", "k":
 			if m.cursor > 0 {
 				m.cursor--
@@ -49,19 +49,19 @@ func (m ExtensionMenu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			switch m.cursor {
 			case 0: // Create Single
-				wizard := NewExtensionCreateWizard(m.client)
+				wizard := NewExtensionCreateWizard(m.cfg)
 				return wizard, wizard.Init()
 			case 1: // Create Range
-				wizard := NewExtensionRangeWizard(m.client)
+				wizard := NewExtensionRangeWizard(m.cfg)
 				return wizard, wizard.Init()
 			case 2: // Import CSV
 				// TODO: Implement CSV import wizard
 				return m, nil
 			case 3: // Copy Settings
-				wizard := NewCopySettingsWizard(m.client)
+				wizard := NewCopySettingsWizard(m.cfg)
 				return wizard, wizard.Init()
 			case 4: // Back
-				return NewMainMenu(m.client), nil
+				return NewMainMenu(m.cfg), nil
 			}
 		}
 	}
@@ -85,8 +85,8 @@ func (m ExtensionMenu) View() string {
 
 // ExtensionCreateWizard handles single extension creation
 type ExtensionCreateWizard struct {
-	client *client.Client
-	step   int // 0=tenant, 1=details, 2=creating, 3=done
+	cfg  TUIConfig
+	step int // 0=tenant, 1=details, 2=creating, 3=done
 
 	// Tenant selection
 	tenants          map[string]client.Tenant
@@ -105,7 +105,7 @@ type ExtensionCreateWizard struct {
 	err        error
 }
 
-func NewExtensionCreateWizard(c *client.Client) ExtensionCreateWizard {
+func NewExtensionCreateWizard(cfg TUIConfig) ExtensionCreateWizard {
 	inputs := make([]textinput.Model, 4)
 
 	inputs[0] = textinput.New()
@@ -123,7 +123,7 @@ func NewExtensionCreateWizard(c *client.Client) ExtensionCreateWizard {
 	inputs[3].SetValue("100")
 
 	return ExtensionCreateWizard{
-		client: c,
+		cfg:    cfg,
 		step:   0,
 		inputs: inputs,
 	}
@@ -134,7 +134,7 @@ func (w ExtensionCreateWizard) Init() tea.Cmd {
 }
 
 func (w ExtensionCreateWizard) loadTenants() tea.Msg {
-	tenants, err := w.client.ListTenants()
+	tenants, err := w.cfg.Client.ListTenants()
 	if err != nil {
 		return errMsg(err)
 	}
@@ -152,7 +152,7 @@ func (w ExtensionCreateWizard) createExtension() tea.Msg {
 	email := w.inputs[2].Value()
 	template := w.inputs[3].Value()
 
-	id, err := w.client.CreateExtensionFromTemplate(w.selectedTenantID, template, ext, name, email)
+	id, err := w.cfg.Client.CreateExtensionFromTemplate(w.selectedTenantID, template, ext, name, email)
 	if err != nil {
 		return errMsg(err)
 	}
@@ -186,7 +186,7 @@ func (w ExtensionCreateWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
-			return NewExtensionMenu(w.client), nil
+			return NewExtensionMenu(w.cfg), nil
 
 		case "up", "k":
 			if w.step == 0 && w.tenantCursor > 0 {
@@ -238,7 +238,7 @@ func (w ExtensionCreateWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				w.step = 2
 				return w, w.createExtension
 			case 3:
-				return NewExtensionMenu(w.client), nil
+				return NewExtensionMenu(w.cfg), nil
 			}
 		}
 	}
@@ -302,8 +302,8 @@ func (w ExtensionCreateWizard) View() string {
 
 // ExtensionRangeWizard handles bulk extension creation
 type ExtensionRangeWizard struct {
-	client *client.Client
-	step   int // 0=tenant, 1=range details, 2=creating, 3=done
+	cfg  TUIConfig
+	step int // 0=tenant, 1=range details, 2=creating, 3=done
 
 	// Tenant selection
 	tenants          map[string]client.Tenant
@@ -321,7 +321,7 @@ type ExtensionRangeWizard struct {
 	err          error
 }
 
-func NewExtensionRangeWizard(c *client.Client) ExtensionRangeWizard {
+func NewExtensionRangeWizard(cfg TUIConfig) ExtensionRangeWizard {
 	inputs := make([]textinput.Model, 4)
 
 	inputs[0] = textinput.New()
@@ -340,7 +340,7 @@ func NewExtensionRangeWizard(c *client.Client) ExtensionRangeWizard {
 	inputs[3].SetValue("100")
 
 	return ExtensionRangeWizard{
-		client: c,
+		cfg:    cfg,
 		step:   0,
 		inputs: inputs,
 	}
@@ -351,7 +351,7 @@ func (w ExtensionRangeWizard) Init() tea.Cmd {
 }
 
 func (w ExtensionRangeWizard) loadTenants() tea.Msg {
-	tenants, err := w.client.ListTenants()
+	tenants, err := w.cfg.Client.ListTenants()
 	if err != nil {
 		return errMsg(err)
 	}
@@ -368,7 +368,7 @@ func (w ExtensionRangeWizard) createRange() tea.Msg {
 	prefix := w.inputs[2].Value()
 	template := w.inputs[3].Value()
 
-	ids, err := w.client.CreateExtensionRange(w.selectedTenantID, template, startExt, endExt, prefix)
+	ids, err := w.cfg.Client.CreateExtensionRange(w.selectedTenantID, template, startExt, endExt, prefix)
 	if err != nil {
 		return errMsg(err)
 	}
@@ -401,7 +401,7 @@ func (w ExtensionRangeWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
-			return NewExtensionMenu(w.client), nil
+			return NewExtensionMenu(w.cfg), nil
 
 		case "up", "k":
 			if w.step == 0 && w.tenantCursor > 0 {
@@ -459,7 +459,7 @@ func (w ExtensionRangeWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				w.step = 2
 				return w, w.createRange
 			case 3:
-				return NewExtensionMenu(w.client), nil
+				return NewExtensionMenu(w.cfg), nil
 			}
 		}
 	}

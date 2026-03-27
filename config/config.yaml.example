@@ -1,5 +1,5 @@
 # Example configuration file for pbx-deploy
-# Copy this to ~/.pbx-deploy.yaml
+# Place this as config.yaml in the same directory as the pbx-deploy binary
 
 # PBXware server hostname (without http://)
 host: your-pbxware-server.com
@@ -12,3 +12,21 @@ template_tenant_id: 700
 
 # Starting tenant code for new tenants (default: 701)
 starting_tenant_code: 701
+
+# Settings applied to every new tenant that can't be copied from template.
+# These override any template values. Remove or comment out to skip.
+tenant_defaults:
+  # email_from: "noreply@yourcompany.com"
+  # vm_email_from: "voicemail@yourcompany.com"
+  # es_notification_email: "emergency@yourcompany.com"
+  # notifyemail: "admin@yourcompany.com"
+  # dids_notify_email: "dids@yourcompany.com"
+
+# Default extension to clone from template tenant into new tenants.
+# Set to "" to skip default user creation.
+default_template_extension: "100"
+
+# Default UAD device type for new extensions.
+# Common values: 50=Generic SIP, check your UAD list for specific models.
+# default_ua: "50"
+

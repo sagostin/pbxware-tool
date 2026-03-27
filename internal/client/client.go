@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -17,6 +16,7 @@ type Client struct {
 	APIKey     string
 	HTTPClient *http.Client
 	Verbose    bool
+	LogWriter  io.Writer
 }
 
 // NewClient creates a new PBXware API client
@@ -27,7 +27,8 @@ func NewClient(host, apiKey string) *Client {
 		HTTPClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
-		Verbose: false,
+		Verbose:   false,
+		LogWriter: io.Discard,
 	}
 }
 
@@ -47,8 +48,8 @@ type APIResponse struct {
 
 // debugLog prints debug information when verbose mode is enabled
 func (c *Client) debugLog(format string, args ...interface{}) {
-	if c.Verbose {
-		fmt.Fprintf(os.Stderr, "[DEBUG] "+format+"\n", args...)
+	if c.Verbose && c.LogWriter != nil {
+		fmt.Fprintf(c.LogWriter, "[DEBUG] "+format+"\n", args...)
 	}
 }
 

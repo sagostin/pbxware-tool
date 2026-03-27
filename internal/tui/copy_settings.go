@@ -11,8 +11,8 @@ import (
 
 // CopySettingsWizard handles copying settings between extensions
 type CopySettingsWizard struct {
-	client *client.Client
-	step   int // 0=tenant, 1=source ext, 2=target exts, 3=settings, 4=copying, 5=done
+	cfg  TUIConfig
+	step int // 0=tenant, 1=source ext, 2=target exts, 3=settings, 4=copying, 5=done
 
 	// Tenant selection
 	tenants          map[string]client.Tenant
@@ -47,9 +47,9 @@ type extInfo struct {
 }
 
 // NewCopySettingsWizard creates a new copy settings wizard
-func NewCopySettingsWizard(c *client.Client) CopySettingsWizard {
+func NewCopySettingsWizard(cfg TUIConfig) CopySettingsWizard {
 	return CopySettingsWizard{
-		client:   c,
+		cfg:      cfg,
 		step:     0,
 		settings: []string{"voicemail", "forwarding", "recording"},
 		settingNames: []string{
@@ -71,7 +71,7 @@ type extLoadedMsg struct {
 type copyDoneMsg struct{}
 
 func (w CopySettingsWizard) loadTenants() tea.Msg {
-	tenants, err := w.client.ListTenants()
+	tenants, err := w.cfg.Client.ListTenants()
 	if err != nil {
 		return errMsg(err)
 	}
@@ -79,7 +79,7 @@ func (w CopySettingsWizard) loadTenants() tea.Msg {
 }
 
 func (w CopySettingsWizard) loadExtensions() tea.Msg {
-	exts, err := w.client.ListExtensions(w.selectedTenantID)
+	exts, err := w.cfg.Client.ListExtensions(w.selectedTenantID)
 	if err != nil {
 		return errMsg(err)
 	}
@@ -103,7 +103,7 @@ func (w CopySettingsWizard) copySettings() tea.Msg {
 		}
 	}
 
-	err := w.client.CopyExtensionSettings(w.selectedTenantID, w.sourceExtID, targetIDs, selectedSettings)
+	err := w.cfg.Client.CopyExtensionSettings(w.selectedTenantID, w.sourceExtID, targetIDs, selectedSettings)
 	if err != nil {
 		return errMsg(err)
 	}
@@ -157,7 +157,7 @@ func (w CopySettingsWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			if w.step == 0 {
-				return NewMainMenu(w.client), nil
+				return NewMainMenu(w.cfg), nil
 			}
 			w.step--
 			w.err = nil
@@ -261,7 +261,7 @@ func (w CopySettingsWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				w.step = 4
 				return w, w.copySettings
 			case 5:
-				return NewMainMenu(w.client), nil
+				return NewMainMenu(w.cfg), nil
 			}
 		}
 	}
