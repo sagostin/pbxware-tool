@@ -97,7 +97,7 @@ func (w *NewTenantWorkflow) Execute(config NewTenantConfig) (int, error) {
 			}
 		}
 		if countryID == 0 {
-			countryID = 870 // Default from template
+			countryID = 38 // Default: Canada
 		}
 	}
 
@@ -127,107 +127,36 @@ func (w *NewTenantWorkflow) Execute(config NewTenantConfig) (int, error) {
 		return 0, fmt.Errorf("failed to create tenant: %w", err)
 	}
 
-	// Step 6: Copy additional settings from template
+	// Step 6: Copy ALL settings from template using blanket copy + skip-list.
+	// This ensures every template setting (including undocumented ones like
+	// transcription, directory sync, CLIR, dispatchable locations, call quality,
+	// 2-step verification, etc.) propagates to the new tenant automatically.
 	updateParams := make(map[string]string)
 
-	// Copy all relevant settings from template
-	copyKeys := []string{
-		// General / system
-		"absolutetimeout", "cdrvoicemail",
-		"faxformat", "faxfiletype",
-		"status", "default_location",
-		"recordbeep", "recordformat", "recordlimit",
-		"ringtonelocal",
-		"didsaveupdatecid",
-		"enabletcalls", "disabletcid",
-		"tenantcid", "tenant_faxcid",
-		"defaultserver",
-		"show_advanced",
-		// Dialing / emergency
-		"area_code",
-		"es_ambulance", "es_fire", "es_police",
-		"es_notification_email", "emergency_callerid_tenant",
-		// Audio / language
-		"audiolang",
-		// AP credentials
-		"apusername", "appassword",
-		// Channel limits
-		"incominglimit", "outgoinglimit",
-		"conch", "quech", "ergch", "aach", "zapch",
-		// Notifications / email
-		"notifyemail",
-		"email_from", "vm_email_from",
-		"dids_notify_email", "dids_notify_order",
-		// Call park
-		"cpark_timeout", "cpark_dial", "cpark_goto",
-		// Hot desking
-		"hdlockext", "hdlockdevice", "hdlogoutinactive",
-		// Presence
-		"custompresencetime",
-		// Dialing behavior
-		"dialed_num_minimum_length",
-		"emerg_location_header",
-		// PSTN numbering mode
-		"pstn_mode", "pstn_national_prefix", "pstn_international_prefix",
-		// Contacts
-		"max_contacts",
-		// Feature flags (numeric toggles)
-		"announcetrunks",
-		"recordglobal", "recordsilent",
-		"mp3_auto_conv",
-		"hidecallerid", "allowescallerid",
-		"enablecnamlookup", "setcidforgrouphunt",
-		"cidmatchdid", "dropanonymous", "forceunknown",
-		"hideextnodir",
-		"usedynfeatures",
-		"nobillingfwd", "cf_call_rating_disable",
-		"allowextipauth",
-		"voiceskippin",
-		"usedefaultcid", "usedidcid",
-		"finde164",
-		"showdirosc",
-		"leavenational",
-		"limitsound", "limitemail",
-		"hdcheck", "hdautologout",
-		// Call groups / pickup groups
-		"callgroups", "pickupgroups",
-		// Call recording
-		"recordcalls", "record_type", "record_hold",
-		// Currency
-		"currency", "currencypos",
-		// gloCOM
-		"glocom_dns_srv_lookup", "glocomproxy",
-		// Jitter buffer
-		"jbimpl", "jbmaxsize", "jbresyncthreshold", "jbtargetextra",
-		// LDAP
-		"ldap_enabled", "ldap_local_exts", "ldap_hotdesking",
-		"ldap_tls", "ldap_password", "ldap_search_type",
-		// SSO
-		"sso_enforced_tenant",
-		// Channel-type limits (not covered by package channel calc)
-		"local_channels", "remote_channels",
-		"conferences", "queues", "auto_attendants", "dahdi",
+	// Keys that must NOT be copied (set by creation, computed, or identity fields)
+	skipKeys := map[string]bool{
+		"id": true, "tenant_name": true, "tenant_code": true,
+		"tenantcode": true, "package": true, "package_id": true,
+		"ext_length": true,
+		"national":   true, "international": true,
 	}
 
-	for _, key := range copyKeys {
-		if v, ok := templateConfig[key]; ok && v != nil {
-			val := fmt.Sprintf("%v", v)
-			updateParams[key] = normalizeValue(val)
-		}
-	}
-
-	// Step 7: Copy codec arrays from template
-	// Template JSON uses local_codecs/remote_codecs/network_codecs (with underscores)
-	// but the API expects localcodecs/remotecodecs/networkcodecs (no underscores)
-	// Codec values are colon-separated per API regex pattern
+	// Codec keys in the template JSON use underscores (e.g. "local_codecs")
+	// but the API expects no underscores ("localcodecs"). Track them for remapping.
 	codecMapping := map[string]string{
 		"local_codecs":   "localcodecs",
 		"remote_codecs":  "remotecodecs",
 		"network_codecs": "networkcodecs",
 	}
-	for templateKey, apiKey := range codecMapping {
-		if v, ok := templateConfig[templateKey]; ok && v != nil {
-			if arr, ok := v.([]interface{}); ok {
+
+	for key, val := range templateConfig {
+		if skipKeys[key] || val == nil {
+			continue
+		}
+
+		// Handle codec remapping (underscore → no underscore)
+		if apiKey, isCodec := codecMapping[key]; isCodec {
+			if arr, ok := val.([]interface{}); ok {
 				var codecs []string
 				for _, c := range arr {
 					codecs = append(codecs, fmt.Sprintf("%v", c))
@@ -236,8 +165,28 @@ func (w *NewTenantWorkflow) Execute(config NewTenantConfig) (int, error) {
 					updateParams[apiKey] = strings.Join(codecs, ":")
 				}
 			}
+			continue
 		}
+
+		// Handle generic arrays (colon-separated)
+		if arr, ok := val.([]interface{}); ok {
+			var items []string
+			for _, item := range arr {
+				items = append(items, fmt.Sprintf("%v", item))
+			}
+			if len(items) > 0 {
+				updateParams[key] = strings.Join(items, ":")
+			}
+			continue
+		}
+
+		// Handle scalar values
+		updateParams[key] = normalizeValue(key, fmt.Sprintf("%v", val))
 	}
+
+	// Step 7: Force call groups 1 & 2 for all new tenants
+	// Note: PBXware API uses "callgroups" for both call and pickup groups (comma-separated)
+	updateParams["callgroups"] = "1,2"
 
 	// Step 8: Set channels based on user count
 	updateParams["remote_channels"] = strconv.Itoa(config.UserCount)
@@ -326,6 +275,23 @@ func (w *NewTenantWorkflow) Execute(config NewTenantConfig) (int, error) {
 		log.Printf("[DEBUG] Copied %d Ring Groups from template tenant", copiedRG)
 	}
 
+	// Step 16: Copy all Enhanced Ring Groups (queues) from template tenant
+	log.Printf("[DEBUG] Copying Enhanced Ring Groups from template tenant %d", templateID)
+	copiedERG, err := w.Client.CopyAllERGs(templateID, tenantID)
+	if err != nil {
+		log.Printf("[DEBUG] Warning: could not copy ERGs: %v", err)
+	} else {
+		log.Printf("[DEBUG] Copied %d ERGs from template tenant", copiedERG)
+	}
+
+	// Step 17: Copy SMS trunk assignment from template tenant
+	log.Printf("[DEBUG] Copying SMS trunk assignment from template tenant %d", templateID)
+	if err := w.Client.CopyTenantSMSTrunk(templateID, tenantID); err != nil {
+		log.Printf("[DEBUG] Warning: could not copy SMS trunk assignment: %v", err)
+	} else {
+		log.Printf("[DEBUG] SMS trunk assignment copied from template tenant")
+	}
+
 	return tenantID, nil
 }
 
@@ -349,11 +315,55 @@ func (w *NewTenantWorkflow) FindOrCreatePackage(userCount int) (int, error) {
 	return w.Client.CreatePackage(targetName, userCount)
 }
 
+// literalFields are fields whose values must be passed through exactly
+// as-is from the template config. These fields accept specific string
+// constants (not 0/1/2 booleans) that would be corrupted by normalizeValue.
+var literalFields = map[string]bool{
+	"jbimpl":                      true, // disabled, fixed, adaptive
+	"faxformat":                   true, // letter, legal, a4
+	"faxfiletype":                 true, // numeric but not boolean
+	"recordformat":                true, // wav, gsm, wav49, ogg
+	"recording_name_template":     true, // template string
+	"ringtonelocal":               true, // ring1, ring2, etc.
+	"ringtoneforlocalext":         true, // ring1, ring2, etc.
+	"audiolang":                   true, // language code
+	"voicemail_localization":      true, // language code
+	"audio_language":              true, // language code
+	"voice_tz":                    true, // auto, or timezone string
+	"timezone":                    true, // timezone string
+	"ldap_search_type":            true, // starts_with, contains, etc.
+	"currency":                    true, // currency symbol
+	"currencypos":                 true, // left, right
+	"currency_symbol":             true, // symbol string
+	"currency_writing_convention": true, // left, right
+	"pai_param_name":              true, // verstat, etc.
+	"ring_strategy":               true, // ringall, linear, etc.
+	"periodic_announce":           true, // sound file name
+	"incoming_options":            true, // tT, r, etc.
+	"greeting":                    true, // sound file name
+	"pstn_mode":                   true, // various modes
+	"email_from":                  true, // email address
+	"vm_email_from":               true, // email address
+	"es_notification_email":       true, // email address
+	"notifyemail":                 true, // email address
+	"emergency_email":             true, // email address
+	"notification_email":          true, // email address
+	"dids_notify_email":           true, // email address
+	"channels_email":              true, // email address
+	"limit_notify_email":          true, // email address
+	"drop_calls_statuses":         true, // status list
+}
+
 // normalizeValue converts text values from the template config into
 // the numeric values the PBXware API expects (regex: /^(1|0|2)$/).
-// PBXware is inconsistent – some fields return "yes"/"no", others
-// return "0"/"1", and others use full words like "active"/"not active".
-func normalizeValue(val string) string {
+// Fields in literalFields are passed through unchanged because they
+// accept specific string constants, not boolean 0/1/2 values.
+func normalizeValue(key, val string) string {
+	// Fields that need their literal string value preserved
+	if literalFields[key] {
+		return val
+	}
+
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "no", "disabled", "not active", "off", "false", "none":
 		return "0"
